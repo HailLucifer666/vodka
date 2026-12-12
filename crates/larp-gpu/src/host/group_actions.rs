@@ -1,4 +1,7 @@
 //! Pure queue action plan shared by the D3D12 send path and the CPU benchmark.
+//! It keeps the per-boundary `Signal` calls apart from the list submissions,
+//! so a boundary with no lists reuses the previous fence mark instead of
+//! signalling again.
 
 /// Action for one group boundary in `Host::send_groups`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

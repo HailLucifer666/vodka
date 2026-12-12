@@ -26,7 +26,6 @@ use crate::hostmem::Pool;
 mod cardwait;
 mod sweepfree;
 pub(crate) mod sendprep;
-#[path = "host/group_actions.rs"]
 mod group_actions;
 use group_actions::{plan_group_actions, GroupAction};
 

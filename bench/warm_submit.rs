@@ -43,15 +43,24 @@ fn prepare(draws: &[Draw], commands: &mut Vec<Draw>) {
     black_box(commands.as_slice());
 }
 
-fn submit(commands: &[Draw], ends: &[usize], sent: &mut Vec<Draw>) {
+fn submit(commands: &[Draw], ends: &[usize], sent: &mut Vec<Draw>, signals: &mut usize) {
     sent.clear();
+    *signals = 0;
+    let mut start = 0;
     for action in plan_group_actions(ends) {
-        if let GroupAction::ExecuteAndSignal(start, end) = action {
-            sent.extend_from_slice(&commands[start..end]);
+        match action {
+            GroupAction::ExecuteAndSignal(from, to) => {
+                sent.extend_from_slice(&commands[from..to]);
+                start = to;
+                *signals += 1;
+            }
+            GroupAction::ReusePreviousMark => {}
+            GroupAction::SignalEmpty => *signals += 1,
         }
     }
-    sent.extend_from_slice(&commands[ends.last().copied().unwrap_or(0)..]);
+    sent.extend_from_slice(&commands[start..]);
     black_box(sent.as_slice());
+    black_box(*signals);
 }
 
 fn verify(reference: &[Draw], submitted: &[Draw]) -> Result<(), String> {
@@ -81,14 +90,18 @@ fn summarize(mut samples: Vec<Duration>) -> (Duration, Duration) {
 
 fn run(count: usize) {
     let reference = warm_input(count);
-    let ends = [count / 4, count / 2];
+    // A repeated boundary so the collapsed `ReusePreviousMark` arm runs in
+    // the timed path, not only in the unit test.
+    let ends = [count / 4, count / 4, count / 2];
     let mut commands = Vec::with_capacity(count);
     let mut submitted = Vec::with_capacity(count);
+    let mut signals = 0;
     for _ in 0..20 {
         prepare(black_box(&reference), &mut commands);
-        submit(black_box(&commands), &ends, &mut submitted);
+        submit(black_box(&commands), &ends, &mut submitted, &mut signals);
         verify(&reference, &submitted).expect("warmup order and resource uses");
     }
+    assert_eq!(signals, 2, "two executed groups, one collapsed");
 
     let mut prep = Vec::with_capacity(RUNS);
     let mut send = Vec::with_capacity(RUNS);
@@ -97,14 +110,14 @@ fn run(count: usize) {
         prepare(black_box(&reference), &mut commands);
         prep.push(start.elapsed());
         let start = Instant::now();
-        submit(black_box(&commands), &ends, &mut submitted);
+        submit(black_box(&commands), &ends, &mut submitted, &mut signals);
         send.push(start.elapsed());
         verify(&reference, &submitted).expect("exact order and resource uses");
     }
     let (prep_median, prep_p95) = summarize(prep);
     let (send_median, send_p95) = summarize(send);
     println!(
-        "{count} draws, {RUNS} runs: CPU mock prepare {prep_median:?} median / {prep_p95:?} p95, mock submit {send_median:?} median / {send_p95:?} p95, GPU wait unavailable"
+        "{count} draws, {RUNS} runs: CPU mock prepare {prep_median:?} median / {prep_p95:?} p95, mock submit {send_median:?} median / {send_p95:?} p95, group signals {signals}, GPU wait unavailable"
     );
 }
 
@@ -114,7 +127,8 @@ fn main() {
     }
     let reference = warm_input(5_000);
     let mut corrupt = Vec::new();
-    submit(&reference, &[1_250, 2_500], &mut corrupt);
+    let mut signals = 0;
+    submit(&reference, &[1_250, 1_250, 2_500], &mut corrupt, &mut signals);
     corrupt.swap(12, 13);
     assert!(
         verify(&reference, &corrupt).is_err(),
@@ -131,10 +145,23 @@ mod tests {
     fn production_action_plan_preserves_draw_order_and_resources() {
         for count in [5_000, 10_000] {
             let reference = warm_input(count);
+            let ends = [count / 4, count / 4, count / 2];
+            let plan: Vec<_> = plan_group_actions(&ends).collect();
+            assert_eq!(
+                plan,
+                [
+                    GroupAction::ExecuteAndSignal(0, count / 4),
+                    GroupAction::ReusePreviousMark,
+                    GroupAction::ExecuteAndSignal(count / 4, count / 2)
+                ],
+                "the timed plan must keep the collapsed boundary and both groups"
+            );
             let mut prepared = Vec::new();
             let mut sent = Vec::new();
+            let mut signals = 0;
             prepare(&reference, &mut prepared);
-            submit(&prepared, &[count / 4, count / 2], &mut sent);
+            submit(&prepared, &ends, &mut sent, &mut signals);
+            assert_eq!(signals, 2);
             verify(&reference, &sent).unwrap();
         }
     }
@@ -143,7 +170,8 @@ mod tests {
     fn negative_control_catches_reordered_draws() {
         let reference = warm_input(5_000);
         let mut sent = Vec::new();
-        submit(&reference, &[1_250, 2_500], &mut sent);
+        let mut signals = 0;
+        submit(&reference, &[1_250, 1_250, 2_500], &mut sent, &mut signals);
         sent.swap(12, 13);
         assert!(verify(&reference, &sent).unwrap_err().contains("draw 12"));
     }

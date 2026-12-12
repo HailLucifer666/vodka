@@ -21,10 +21,15 @@ Set `TMP` and `TEMP` to a directory inside this checkout before compiling.
 
 With the buffers preallocated and warmed, the printed medians and 95th
 percentiles measure CPU copying of resolved records (`prepare`) and the
-production group action planner plus a mock queue append (`submission`). GPU
-wait is explicitly unavailable. The harness excludes draw recording,
+production group action planner plus a mock queue append and signal count
+(`submission`). The timed plan repeats one boundary, so the
+`ReusePreviousMark` arm runs and the group signal count is printed with the
+timings (the production tail sends one more signal that this mock does not
+time).
+GPU wait is explicitly unavailable. The harness excludes draw recording,
 `State::bind`, descriptor lookup, pipeline creation, D3D12 calls, driver
 overhead, actual GPU execution, and real fence synchronization. Its numbers
 cannot establish a frame rate or the effect of any production optimization on
 the game. They only bound this small planning seam under the stated synthetic
-input.
+input; the output is evidence for the run that produced it, not a committed
+result.
